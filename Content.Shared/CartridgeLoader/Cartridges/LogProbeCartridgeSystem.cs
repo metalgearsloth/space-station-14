@@ -6,6 +6,7 @@ using Content.Shared.Interaction;
 using Content.Shared.Labels.EntitySystems;
 using Content.Shared.Paper;
 using Content.Shared.Popups;
+using Robust.Shared.Network;
 using Robust.Shared.Audio.Systems;
 using Robust.Shared.Timing;
 using System.Text;
@@ -17,6 +18,7 @@ public sealed partial class LogProbeCartridgeSystem : EntitySystem
 {
     [Dependency] private CartridgeLoaderSystem _cartridge = default!;
     [Dependency] private IGameTiming _timing = default!;
+    [Dependency] private INetManager _net = default!;
     [Dependency] private ISharedAdminLogManager _adminLogger = default!;
     [Dependency] private SharedAudioSystem _audio = default!;
     [Dependency] private SharedHandsSystem _hands = default!;
@@ -48,6 +50,11 @@ public sealed partial class LogProbeCartridgeSystem : EntitySystem
         //Play scanning sound with slightly randomized pitch
         _audio.PlayPredicted(ent.Comp.SoundScan, target, args.Args.User);
         _popup.PopupCursor(Loc.GetString("log-probe-scan", ("device", target)), args.Args.User);
+
+        // Access logs are incredibly expensive so we'll avoid needlessly sending it and let clients deal with it
+        // on the log cartridge.
+        if (_net.IsClient)
+            return;
 
         ent.Comp.EntityName = Name(target);
         ent.Comp.PulledAccessLogs.Clear();

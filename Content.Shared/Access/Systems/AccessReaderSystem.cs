@@ -17,6 +17,7 @@ using Content.Shared.StationRecords;
 using Content.Shared.StationRecords.Components;
 using Content.Shared.StationRecords.Systems;
 using Content.Shared.Tag;
+using Robust.Shared.Network;
 using Robust.Shared.Containers;
 using Robust.Shared.Collections;
 using Robust.Shared.GameStates;
@@ -29,6 +30,7 @@ public sealed partial class AccessReaderSystem : EntitySystem
 {
     [Dependency] private InventorySystem _inventorySystem = default!;
     [Dependency] private IGameTiming _gameTiming = default!;
+    [Dependency] private INetManager _net = default!;
     [Dependency] private EmagSystem _emag = default!;
     [Dependency] private TagSystem _tag = default!;
     [Dependency] private GameTicker _gameTicker = default!;
@@ -117,15 +119,14 @@ public sealed partial class AccessReaderSystem : EntitySystem
             component.DenyTags,
             component.AccessLists,
             component.AccessListsOriginal,
-            _recordsSystem.Convert(component.AccessKeys),
-            component.AccessLog,
-            component.AccessLogLimit);
+            _recordsSystem.Convert(component.AccessKeys));
     }
 
     private void OnHandleState(EntityUid uid, AccessReaderComponent component, ref ComponentHandleState args)
     {
         if (args.Current is not AccessReaderComponentState state)
             return;
+
         component.Enabled = state.Enabled;
         component.AccessKeys.Clear();
         foreach (var key in state.AccessKeys)
@@ -137,11 +138,23 @@ public sealed partial class AccessReaderSystem : EntitySystem
             component.AccessKeys.Add(new StationRecordKey(key.Item2, id));
         }
 
-        component.AccessLists = new(state.AccessLists);
-        component.AccessListsOriginal = state.AccessListsOriginal == null ? null : new(state.AccessListsOriginal);
-        component.DenyTags = new(state.DenyTags);
-        component.AccessLog = new(state.AccessLog);
-        component.AccessLogLimit = state.AccessLogLimit;
+        component.AccessLists.Clear();
+        component.AccessLists.AddRange(state.AccessLists);
+
+        component.AccessListsOriginal?.Clear();
+
+        if (state.AccessListsOriginal == null)
+        {
+            component.AccessListsOriginal = null;
+        }
+        else
+        {
+            component.AccessListsOriginal ??= new List<HashSet<ProtoId<AccessLevelPrototype>>>(state.AccessListsOriginal.Count);
+            component.AccessListsOriginal?.AddRange(state.AccessListsOriginal);
+        }
+
+        component.DenyTags.Clear();
+        component.DenyTags.UnionWith(state.DenyTags);
     }
 
     private void OnLinkAttempt(EntityUid uid, AccessReaderComponent component, ref LinkAttemptEvent args)
@@ -934,6 +947,11 @@ public sealed partial class AccessReaderSystem : EntitySystem
     /// <param name="name">The name to log as</param>
     public void LogAccess(Entity<AccessReaderComponent> ent, string name, TimeSpan? accessTime = null, bool force = false)
     {
+        // Access logs are incredibly expensive so we'll avoid needlessly sending it and let clients deal with it
+        // on the log cartridge.
+        if (_net.IsClient)
+            return;
+
         if (!force)
         {
             if (IsPaused(ent) || ent.Comp.LoggingDisabled)
@@ -945,8 +963,6 @@ public sealed partial class AccessReaderSystem : EntitySystem
 
         var stationTime = accessTime ?? _gameTiming.CurTime.Subtract(_gameTicker.RoundStartTimeSpan);
         ent.Comp.AccessLog.Enqueue(new AccessRecord(stationTime, name));
-
-        Dirty(ent);
     }
 
     private List<string> GetLocalizedAccessNames(List<HashSet<ProtoId<AccessLevelPrototype>>> accessLists)
